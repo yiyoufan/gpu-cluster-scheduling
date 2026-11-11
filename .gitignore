@@ -1,0 +1,32 @@
+# --- Data: never commit (1+ GB; GitHub blocks files over 100 MB) ---
+data/raw/
+data/processed/
+*.tar.gz
+*.zip
+*.parquet
+*.part
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# --- Gurobi: license is personal; model dumps can be huge ---
+gurobi.lic
+*.lp
+*.mps
+*.sol
+*.ilp
+gurobi.log
+
+# --- Large or temporary results (commit small CSV summaries only) ---
+results/raw/
+results/*.pkl
+
+# --- Editors and OS ---
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
