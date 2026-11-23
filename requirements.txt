@@ -1,7 +1,10 @@
 numpy
 pandas
 pyarrow
+scipy
 matplotlib
 jupyter
-gurobipy
+gurobipy  # major version must match your gurobi.lic (e.g. a v13 license needs gurobipy>=13,<14)
 nbstripout
+pytest
+certifi

@@ -18,7 +18,21 @@ python scripts/download_data.py    # ~850 MB download into data/raw/
 
 In VS Code: open the folder, then **Python: Select Interpreter** → `.venv`.
 
-**Gurobi:** `pip install gurobipy` only allows models up to 2,000 variables and 2,000 constraints. Get a free academic license from gurobi.com, run `grbgetkey` on the MIT network or VPN, and keep `gurobi.lic` out of the repo.
+**Gurobi:** `pip install gurobipy` only allows models up to 2,000 variables and 2,000 constraints. Get a free academic license from gurobi.com, run `grbgetkey` on the MIT network or VPN, and keep `gurobi.lic` out of the repo. The gurobipy major version must match the license (error "license is for version 13" → `pip install "gurobipy>=13,<14"`).
+
+**macOS + python.org Python:** if downloads fail with `CERTIFICATE_VERIFY_FAILED`, run
+`export SSL_CERT_FILE="$(python -c 'import certifi; print(certifi.where())')"` first.
+
+## MILP experiments
+
+```bash
+python scripts/export_pilot_instances.py   # notebook pipeline -> data/processed/pilot_*.csv
+python -m pytest tests -q                  # simulator/LP match the notebook; MILP = brute force on tiny cases
+python scripts/run_milp_experiments.py     # resumable grid -> results/milp_runs.csv
+```
+
+`src/simulator.py` is the notebook's event simulator; `src/milp.py` is the time-indexed MILP/LP in gurobipy.
+An optimized slot schedule is evaluated in continuous time as a timetable (planned start, true duration).
 
 ## Folder layout
 
