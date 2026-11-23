@@ -18,29 +18,38 @@ python scripts/download_data.py    # ~850 MB download into data/raw/
 
 In VS Code: open the folder, then **Python: Select Interpreter** → `.venv`.
 
-**Gurobi:** `pip install gurobipy` only allows models up to 2,000 variables and 2,000 constraints. Get a free academic license from gurobi.com, run `grbgetkey` on the MIT network or VPN, and keep `gurobi.lic` out of the repo. The gurobipy major version must match the license (error "license is for version 13" → `pip install "gurobipy>=13,<14"`).
+**Gurobi:** get a free academic license from gurobi.com, run `grbgetkey` on the MIT network or VPN, and keep `gurobi.lic` out of the repo. The MILP code is Julia (JuMP + Gurobi.jl); `Project.toml` pins the Gurobi library to version 13 to match a v13 license. (In Python, `pip install gurobipy` alone only allows models up to 2,000 variables and 2,000 constraints, and its major version must also match the license.)
 
 **macOS + python.org Python:** if downloads fail with `CERTIFICATE_VERIFY_FAILED`, run
 `export SSL_CERT_FILE="$(python -c 'import certifi; print(certifi.where())')"` first.
 
-## MILP experiments
+## MILP experiments (Julia + JuMP + Gurobi)
+
+Once: install Julia (e.g. via `juliaup`), then `julia --project=. -e 'using Pkg; Pkg.instantiate()'`.
+The optimization models are in Julia; data preparation, the FIFO/SJF simulator, continuous-time
+evaluation and figures stay in Python. The two sides exchange schedules as CSV files.
 
 ```bash
-python scripts/export_pilot_instances.py   # notebook pipeline -> data/processed/pilot_*.csv
-python -m pytest tests -q                  # simulator/LP match the notebook; MILP = brute force on tiny cases
-python scripts/run_milp_experiments.py     # resumable grid -> results/milp_runs.csv
+python scripts/export_pilot_instances.py     # notebook pipeline -> data/processed/pilot_*.csv
+julia --project=. test/runtests.jl           # LP = notebook bounds; MILP = brute force; rolling-horizon checks
+python -m pytest tests -q                    # simulator and slotted heuristics match the notebook
+julia --project=. scripts/solve_milp.jl      # offline MILP + LP -> results/milp_solves.csv (resumable)
+julia --project=. scripts/solve_rolling.jl   # online MILP -> results/rolling_solves.csv (resumable)
+python scripts/evaluate_milp.py              # continuous time -> results/milp_runs.csv, rolling_runs.csv
+python scripts/summarize_milp.py             # -> results/milp_summary.csv, figures/milp_*.png
+python scripts/summarize_rolling.py          # -> results/rolling_summary.csv, figures/rolling_horizon.png
 ```
 
-`src/simulator.py` is the notebook's event simulator; `src/milp.py` is the time-indexed MILP/LP in gurobipy.
-An optimized slot schedule is evaluated in continuous time as a timetable (planned start, true duration).
+| File | What it is |
+| --- | --- |
+| `src/milp.jl` | Time-indexed MILP and LP relaxation in JuMP (proposal eqs. 1-4), with a provably safe tightened horizon |
+| `src/rolling.jl` | Online version: re-solves the MILP at each arrival using only tasks submitted so far |
+| `src/instance.jl` | Slot rounding, feasible list schedules (incumbent and warm start), grid feasibility check |
+| `src/simulator.py` | The notebook's event simulator (FIFO / SJF baselines) and independent schedule validator |
+| `src/evaluate.py` | Runs an optimized slot schedule in continuous time as a timetable (planned start, true duration) |
 
-The offline MILP knows every future arrival, so it bounds what any scheduler could achieve. The online
-version, `src/rolling.py`, re-solves the MILP at each arrival using only tasks submitted so far:
-
-```bash
-python scripts/run_rolling_horizon.py      # -> results/rolling_runs.csv (needs milp_runs.csv first)
-python scripts/summarize_rolling.py        # -> results/rolling_summary.csv, figures/rolling_horizon.png
-```
+The offline MILP knows every future arrival, so it bounds what any scheduler could achieve on the
+instance; the rolling-horizon version measures how much of that is achievable without foresight.
 
 ## Folder layout
 
@@ -49,7 +58,8 @@ python scripts/summarize_rolling.py        # -> results/rolling_summary.csv, fig
 | `data/raw/` | Downloaded traces (`alibaba/`, `helios/`) | No |
 | `data/processed/` | Cleaned windows, e.g. `window_heavy_day1.parquet` | No |
 | `scripts/` | One-off scripts (download, build windows) | Yes |
-| `src/` | Shared code: loaders, simulator, baselines, models | Yes |
+| `src/` | Shared code: loaders, simulator, baselines, models (Python and Julia) | Yes |
+| `test/`, `tests/` | Julia tests (`runtests.jl`) and Python tests (pytest) | Yes |
 | `notebooks/` | Exploration, numbered with owner: `01_explore_jobs_FY.ipynb` | Yes (outputs stripped) |
 | `results/` | Small CSV tables of metrics | Yes |
 | `figures/` | PNGs used in the report and slides | Yes |
