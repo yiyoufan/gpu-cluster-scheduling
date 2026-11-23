@@ -34,6 +34,14 @@ python scripts/run_milp_experiments.py     # resumable grid -> results/milp_runs
 `src/simulator.py` is the notebook's event simulator; `src/milp.py` is the time-indexed MILP/LP in gurobipy.
 An optimized slot schedule is evaluated in continuous time as a timetable (planned start, true duration).
 
+The offline MILP knows every future arrival, so it bounds what any scheduler could achieve. The online
+version, `src/rolling.py`, re-solves the MILP at each arrival using only tasks submitted so far:
+
+```bash
+python scripts/run_rolling_horizon.py      # -> results/rolling_runs.csv (needs milp_runs.csv first)
+python scripts/summarize_rolling.py        # -> results/rolling_summary.csv, figures/rolling_horizon.png
+```
+
 ## Folder layout
 
 | Folder | What goes there | In git? |

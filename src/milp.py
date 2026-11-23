@@ -63,7 +63,9 @@ def _slot_totals(inst, schedule):
     return float(schedule.finish.sum() / inst['D'])
 
 
-def build_model(inst, env, integer=True, horizon='tight', incumbent=None):
+def build_model(inst, env, integer=True, horizon='tight', incumbent=None, fixed=None):
+    """fixed: optional boolean mask of tasks that must start exactly at their release slot
+    (used by the rolling horizon for tasks that are already running)."""
     r, q, D = inst['release'], inst['q'], inst['D']
     n, n_machines = len(r), len(inst['fleet'])
     a = inst['frame'].arrival.to_numpy(float)
@@ -75,6 +77,8 @@ def build_model(inst, env, integer=True, horizon='tight', incumbent=None):
         lower = r + q
         latest_finish = np.minimum(latest_finish, np.floor(ub - (lower.sum() - lower) + 1e-9).astype(int))
         assert (latest_finish >= r + q).all()
+    if fixed is not None:
+        latest_finish = np.where(fixed, r + q, latest_finish)
     H = int(latest_finish.max())
 
     J, M, T = [], [], []
