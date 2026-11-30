@@ -39,7 +39,8 @@ machines, and waiting jobs can be rescheduled. No future arrival is ever used (a
 Every schedule is re-validated by the independent capacity sweep in `src/simulator.py`.
 
 **Instances.** The three pilot windows (73–81 jobs) on 1 and 2 machines (2 GPUs each). That makes 102
-runs, plus 24 runs for the shrinkage variant. Gurobi had a 10 s limit per re-solve.
+runs, plus 24 runs for the shrinkage variant and 56 for the safety-margin (padding) variant. Gurobi had
+a 10 s limit per re-solve.
 
 ## Results
 
@@ -113,7 +114,36 @@ Finding 4 suggests targeting the hedging instead: trust estimates that have a gr
 the fallback ones as uncertain. One option is a robust or chance-constrained formulation on only those
 jobs. This is future work. Details are in `results/robust_shrink.csv`.
 
-### 6. Solve times
+### 6. A safety margin protects against the wrong error
+A common hedge is to plan with padded estimates, est × (1 + α), so that jobs rarely run past their plan.
+We tested α ∈ {0.5, 1.0} in two forms (`--pad`), on the congested cases (all 1-machine windows and
+compressed 2-machine). SJF always used the same padded estimates.
+
+| Case (real predictor) | No margin | Fallback jobs +50% | +100% | All jobs +50% | +100% |
+|---|---|---|---|---|---|
+| Higher load, 1 machine | **47.9** | 54.1 | 54.0 | 48.1 | 49.5 |
+| Lighter load, 1 machine | 22.5 | 23.2 | 22.3 | **21.7** | 21.8 |
+| Compressed 10×, 1 machine | **55.8** | 65.3 | 64.3 | 55.9 | 60.6 |
+| Compressed 10×, 2 machines | 34.2 | 37.2 | 38.1 | 34.4 | **34.2** |
+
+- **Targeted padding hurts.** Padding only the unreliable fallback estimates made the MILP 9–17% slower
+  on the three congested windows. Those estimates already *overestimate* (finding 4), so the margin
+  pushes the error further in the direction it was already wrong, and the affected jobs are queued
+  even later. Only the lighter window, where the fallback bias is small, was neutral (+3% / −1%).
+- **Uniform padding with the real predictor is neutral to harmful:** from −3% to +9%.
+- **Uniform padding with unbiased synthetic noise (σ = 1.0) helps a little:** it was faster in 28 of
+  40 runs, by 2.5% on average, and by 4–5% on the compressed scenario. Scaling every estimate does not
+  change SJF's order, so this gain is specific to the re-planning controller. A likely reason is that
+  padded jobs overrun less often (re-plans fell from about 200 to 165–180 per run), so the controller
+  relies less on its crude overrun guess (remaining = 0.5 × elapsed). We did not isolate this mechanism.
+
+The lesson is that a margin is not free insurance. For mean completion time, a job that runs over is
+cheap here, because the overrun triggers an immediate re-plan. What costs time is *ordering* jobs wrongly,
+and a margin on biased estimates makes the order worse. The predictor's fallback estimates need a bias
+correction (shortening), not padding. Padding also made the MILP harder: 17% of padded re-solves hit
+the 10 s limit, against 3% without padding. Details are in `results/robust_pad.csv`.
+
+### 7. Solve times
 Across all 21,244 re-solves, the median solve took 0.018 s and 97% were proven optimal; the rest stopped at
 the 10 s limit with a feasible plan. Six solves overran the limit, the longest by 907 s. All six were in
 the noisiest stress runs. A deployed scheduler needs a wall-clock fallback for this, such as keeping the

@@ -57,6 +57,13 @@ def evaluate(solves):
         est = pd.read_csv(PROCESSED / f'estimates_{scenario}.csv').set_index('task_id')
         fleet = pool.head(machines)
         frame['estimate'] = est[s['estimate']].reindex(frame.task_id).to_numpy()
+        log_err = np.log(frame.estimate / frame.duration)          # error of the raw estimate
+        pad, target = s.get('pad', 0.0), s.get('pad_target', 'none')
+        pad, target = (0.0, 'none') if pd.isna(pad) or pad == 0 else (float(pad), target)
+        if pad > 0:                     # SJF sees exactly the padded estimates the MILP planned with
+            mask = np.ones(len(frame)) if target == 'all' else \
+                frame.prediction_source.ne('group+role+requests').to_numpy(float)
+            frame['estimate'] = frame.estimate * (1 + pad * mask)
         sched = pd.read_csv(RESULTS / 'raw' / 'robust' / f"{s['key']}.csv")
         validate_schedule(sched, frame, fleet)
         sjf = simulate(frame, fleet, priority='estimate')
@@ -64,9 +71,9 @@ def evaluate(solves):
         if (scenario, machines) not in cache:
             cache[scenario, machines] = score(simulate(frame, fleet, 'FIFO-backfill'), frame)['mean_flow_s']
         sigma, rep = noise_of(s['estimate'])
-        log_err = np.log(frame.estimate / frame.duration)
         rows.append({**{k: s[k] for k in ['key', 'scenario', 'tasks', 'machines', 'gpus', 'slot_min',
                                           'estimate', 'shrink']},
+                     'pad': pad, 'pad_target': target,
                      'sigma': sigma, 'replicate': rep, 'measured_log_err_sd': log_err.std(),
                      'online_MILP_min': score(sched, frame)['mean_flow_s'] / 60,
                      'SJF_same_estimates_min': score(sjf, frame)['mean_flow_s'] / 60,
@@ -81,7 +88,7 @@ def evaluate(solves):
 def summarize(runs):
     runs = runs.assign(level=np.where(runs.estimate.eq('predictor'), 'predictor', runs.sigma.astype(str)),
                        online_wins=runs.online_MILP_min < runs.SJF_same_estimates_min - 1e-9)
-    g = runs.groupby(['scenario', 'machines', 'gpus', 'shrink', 'level'], sort=False)
+    g = runs.groupby(['scenario', 'machines', 'gpus', 'shrink', 'pad', 'pad_target', 'level'], sort=False)
     t = g.agg(replicates=('online_MILP_min', 'size'), sigma=('sigma', 'first'),
               measured_log_err_sd=('measured_log_err_sd', 'mean'),
               FIFO_min=('FIFO_min', 'first'),
@@ -99,7 +106,7 @@ def summarize(runs):
 
 
 def figure(t, path):
-    t = t.loc[t.shrink.eq(0)]
+    t = t.loc[t.shrink.eq(0) & t.pad.eq(0)]
     # Skip cases with no queueing, where every policy gives the same schedule (nothing to show).
     spread = t.groupby(['scenario', 'machines']).apply(
         lambda d: max(d.FIFO_min.max(), d.online_hi.max(), d.SJF_hi.max())
@@ -172,22 +179,34 @@ def main():
     t = summarize(runs)
     t.round(3).to_csv(RESULTS / 'robust_summary.csv', index=False)
     figure(t, ROOT / 'figures' / 'robustness.png')
-    cols = ['scenario', 'machines', 'shrink', 'level', 'replicates', 'FIFO_min', 'SJF_min', 'online_MILP_min',
-            'online_vs_SJF_pct', 'online_beats_SJF', 'offline_MILP_true_min', 'rolling_horizon_true_min',
-            'solve_max_s']
+    cols = ['scenario', 'machines', 'shrink', 'pad', 'pad_target', 'level', 'replicates', 'FIFO_min',
+            'SJF_min', 'online_MILP_min', 'online_vs_SJF_pct', 'online_beats_SJF', 'offline_MILP_true_min',
+            'rolling_horizon_true_min', 'solve_max_s']
+    base = runs.loc[runs.shrink.eq(0) & runs.pad.eq(0)]
     with pd.option_context('display.width', 250, 'display.max_columns', 30):
         print(t[cols].round(1).to_string(index=False))
-        shrunk = runs.loc[runs.shrink.gt(0)]
-        if len(shrunk):
-            base = runs.loc[runs.shrink.eq(0)].set_index(['scenario', 'machines', 'estimate']).online_MILP_min
-            pair = shrunk.assign(no_shrink_min=base.reindex(
-                pd.MultiIndex.from_frame(shrunk[['scenario', 'machines', 'estimate']])).to_numpy())
-            pair['change_pct'] = 100 * (pair.online_MILP_min / pair.no_shrink_min - 1)
-            pair.round(3).to_csv(RESULTS / 'robust_shrink.csv', index=False)
-            print('\nShrinkage (estimates pulled halfway to their geometric mean) vs no shrinkage:')
-            print(pair[['scenario', 'machines', 'estimate', 'shrink', 'no_shrink_min', 'online_MILP_min',
-                        'change_pct', 'SJF_same_estimates_min']].round(1).to_string(index=False))
+        for name, variant, label in [
+                ('shrink', runs.loc[runs.shrink.gt(0)], 'Shrinkage (estimates pulled toward their geometric mean)'),
+                ('pad', runs.loc[runs.pad.gt(0)], 'Safety margin (estimates padded by x (1 + pad))')]:
+            if not len(variant):
+                continue
+            pair = paired(variant, base)
+            pair.round(3).to_csv(RESULTS / f'robust_{name}.csv', index=False)
+            print(f'\n{label} vs the plain estimates:')
+            print(pair[['scenario', 'machines', 'estimate', 'shrink', 'pad', 'pad_target', 'base_online_min',
+                        'online_MILP_min', 'change_pct', 'base_SJF_min', 'SJF_same_estimates_min']]
+                  .round(1).to_string(index=False))
 
+
+def paired(variant, base):
+    """Each variant run next to the same instance and estimates without shrinkage or padding."""
+    keys = ['scenario', 'machines', 'estimate']
+    b = base.set_index(keys)
+    idx = pd.MultiIndex.from_frame(variant[keys])
+    pair = variant.assign(base_online_min=b.online_MILP_min.reindex(idx).to_numpy(),
+                          base_SJF_min=b.SJF_same_estimates_min.reindex(idx).to_numpy())
+    pair['change_pct'] = 100 * (pair.online_MILP_min / pair.base_online_min - 1)
+    return pair
 
 if __name__ == '__main__':
     main()

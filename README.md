@@ -61,7 +61,8 @@ completion, and whenever a running task outlives its estimate. Tasks always run 
 python scripts/make_estimates.py             # estimates: true, real predictor, log-normal noise (sd 0.25/0.5/1, 5 draws)
 julia --project=. scripts/solve_robust.jl    # -> results/robust_solves.csv (resumable)
 julia --project=. scripts/solve_robust.jl --machines 1 --estimates predictor ln1_r0 ln1_r1 ln1_r2 ln1_r3 ln1_r4 --shrink 0.5
-python scripts/summarize_robust.py           # -> results/robust_runs.csv, robust_summary.csv, figures/robustness.png
+julia --project=. scripts/solve_robust.jl --machines 1 --estimates predictor --pad 0.5 1 --pad-target fallback   # safety margin
+python scripts/summarize_robust.py           # -> results/robust_runs.csv, robust_summary.csv, robust_shrink.csv, robust_pad.csv, figures/robustness.png
 ```
 
 | File | What it is |
