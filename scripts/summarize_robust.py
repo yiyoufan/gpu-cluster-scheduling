@@ -78,7 +78,7 @@ def evaluate(solves):
                      'online_MILP_min': score(sched, frame)['mean_flow_s'] / 60,
                      'SJF_same_estimates_min': score(sjf, frame)['mean_flow_s'] / 60,
                      'FIFO_min': cache[scenario, machines] / 60,
-                     'offline_MILP_true_min': offline.at[(scenario, machines), 'cont_MILP_timetable_s'] / 60,
+                     'offline_MILP_true_min': offline.at[(scenario, machines), 'cont_MILP_leftshift_s'] / 60,
                      'rolling_horizon_true_min': rolling.at[(scenario, machines), 'cont_RH_s'] / 60,
                      **{k: s[k] for k in ['replans', 'solve_total_s', 'solve_max_s',
                                           'replans_time_limited', 'max_waiting']}})

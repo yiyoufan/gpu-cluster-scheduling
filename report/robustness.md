@@ -38,7 +38,7 @@ machines, and waiting jobs can be rescheduled. No future arrival is ever used (a
 
 Every schedule is re-validated by the independent capacity sweep in `src/simulator.py`.
 
-**Instances.** The three pilot windows (73–81 jobs) on 1 and 2 machines (2 GPUs each). That makes 102
+**Instances.** The three pilot windows (76–81 jobs) on 1 and 2 machines (2 GPUs each). That makes 102
 runs, plus 24 runs for the shrinkage variant and 56 for the safety-margin (padding) variant. Gurobi had
 a 10 s limit per re-solve.
 
@@ -85,10 +85,12 @@ on the higher-load window with 1 machine it gets 39.9 vs 47.3 minutes.
 The arrival-only version rounds every job up to whole slots, and on a busy machine those rounding gaps
 add up along the queue. Re-solving from the actual current time at each completion resets the grid.
 
-On two instances (lighter load, 1 machine; compressed, 2 machines), the online MILP is even slightly
-*faster* than the "offline" MILP: 19.1 vs 19.6 and 30.7 vs 31.1 minutes. This is not a contradiction.
-The offline MILP is a bound only on the 1-minute grid; executed in continuous time, it keeps its
-rounding gaps.
+The offline MILP knows true lengths and future arrivals, and its schedule is run in continuous time with
+each job started as early as its planned machine and order allow. On the four congested instances
+(1 machine, and compressed with 2 machines) the online controller keeps 65–84% of the offline MILP's
+gain over SJF. On higher load with 2 machines it is even 2% faster than the offline MILP (23.6 vs 24.0
+minutes). This is not a contradiction: the offline MILP is optimal only on the 1-minute grid, so in
+continuous time it is a reference point, not a strict bound.
 
 ### 3. Under mild congestion, predictor quality decides
 On 2 machines, the gains are small, and with the real predictor SJF wins by 2–4%. The online MILP never did worse than FIFO
@@ -131,7 +133,7 @@ compressed 2-machine). SJF always used the same padded estimates.
   pushes the error further in the direction it was already wrong, and the affected jobs are queued
   even later. Only the lighter window, where the fallback bias is small, was neutral (+3% / −1%).
 - **Uniform padding with the real predictor is neutral to harmful:** from −3% to +9%.
-- **Uniform padding with unbiased synthetic noise (σ = 1.0) helps a little:** it was faster in 28 of
+- **Uniform padding with median-unbiased synthetic noise (σ = 1.0) helps a little:** it was faster in 28 of
   40 runs, by 2.5% on average, and by 4–5% on the compressed scenario. Scaling every estimate does not
   change SJF's order, so this gain is specific to the re-planning controller. A likely reason is that
   padded jobs overrun less often (re-plans fell from about 200 to 165–180 per run), so the controller
@@ -144,16 +146,22 @@ correction (shortening), not padding. Padding also made the MILP harder: 17% of 
 the 10 s limit, against 3% without padding. Details are in `results/robust_pad.csv`.
 
 ### 7. Solve times
-Across all 21,244 re-solves, the median solve took 0.018 s and 97% were proven optimal; the rest stopped at
-the 10 s limit with a feasible plan. Six solves overran the limit, the longest by 907 s. All six were in
-the noisiest stress runs. A deployed scheduler needs a wall-clock fallback for this, such as keeping the
-previous plan.
+Without padding (126 runs, 21,244 re-solves), the median solve took 0.018 s and 97% were proven
+optimal; the rest stopped at the 10 s limit with a feasible plan. With padding (56 runs, 9,429
+re-solves), 17% stopped at the limit (finding 6). Over all 30,673 re-solves, 93% were proven optimal.
+
+In three runs, single solves took about 15 minutes (up to 907 s) despite the 10 s limit: compressed with
+2 machines at σ = 1.0, and two shrinkage runs on higher load with 1 machine. Nearly identical lengths of
+about 900 s point to the laptop sleeping mid-solve rather than to Gurobi, since the time limit counts
+wall-clock time; we did not re-run them. If such stalls were real, a deployed scheduler would need a
+fallback, such as keeping the previous plan.
 
 ## Caveats
 
 - **Small and unrepresentative sample.** These are small instances (≤ 81 jobs, ≤ 2 machines), one
   2-hour window per scenario. The compressed scenario is synthetic. Treat the percentages as indicative.
-- **Idealized noise.** The synthetic noise is unbiased and independent across jobs. Real errors are
+- **Idealized noise.** The synthetic noise is median-unbiased (on average it overestimates,
+  by a factor of about 1.65 at σ = 1.0) and independent across jobs. Real errors are
   correlated and biased (finding 4).
 - **Assumed rules.** The overrun rule (remaining = 0.5 × elapsed) and the 1-minute slots were fixed in
   advance, not tuned.
