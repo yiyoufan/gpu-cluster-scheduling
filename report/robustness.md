@@ -1,0 +1,129 @@
+# Robustness to job-length prediction error
+
+**Question.** In practice a scheduler only has estimates of job lengths. Does the online MILP keep
+its advantage over shortest-job-first (SJF) when both rules plan with the *same* imperfect estimates?
+
+**Short answer.** Yes, when the cluster is congested. With 1 machine, the online MILP beat SJF in all 45
+noisy trials, by 8–28% on average depending on the scenario and noise level. With the real predictor it
+was 3–22% faster. Under mild congestion (2 machines), prediction quality matters more than
+optimization: with the real predictor, SJF was 2–4% faster.
+
+## Setup
+
+**Controller** (`src/online.jl`). The scheduler sees only an estimate of each job's length. Jobs run
+for their true length, which is revealed only when they finish. The time-indexed MILP
+(`src/milp.jl`, 1-minute slots) is re-solved at three kinds of event:
+
+- **arrival:** a job is submitted;
+- **completion:** a job finishes, possibly earlier than expected, freeing capacity;
+- **overrun:** a running job passes its estimated end. Its remaining time is re-estimated as
+  max(1 slot, 0.5 × time already run).
+
+Each re-solve plans on a grid starting at the current moment. Running jobs stay fixed on their
+machines, and waiting jobs can be rescheduled. No future arrival is ever used (a test checks this).
+
+**Estimates** (`scripts/make_estimates.py`):
+
+- `true`: exact lengths (σ = 0).
+- Log-normal noise: estimate = true × exp(σZ) with Z ~ N(0, 1). We use σ ∈ {0.25, 0.5, 1.0}, with 5
+  independent draws per level. A typical estimate is off by a factor of about 1.2, 1.4 and 2.
+- `predictor`: the notebook's leakage-free predictor, i.e. the median length of past jobs with the
+  same group, role and request. Its measured log-error sd is 0.93–0.95.
+
+**Baselines,** evaluated in continuous time with true lengths:
+
+- FIFO with backfilling;
+- SJF using the *same* estimates as the MILP, so both rules have identical information;
+- the offline MILP with true lengths and future arrivals, as a reference.
+
+Every schedule is re-validated by the independent capacity sweep in `src/simulator.py`.
+
+**Instances.** The three pilot windows (73–81 jobs) on 1 and 2 machines (2 GPUs each). That makes 102
+runs, plus 24 runs for the shrinkage variant. Gurobi had a 10 s limit per re-solve.
+
+## Results
+
+![Mean completion time vs prediction error](../figures/robustness.png)
+
+Mean completion time from submission, in minutes. Noisy rows average 5 draws. "Wins" counts the draws in
+which the online MILP beat SJF.
+
+| Case | Estimates | FIFO | SJF (same est.) | Online MILP | vs SJF | Wins |
+|---|---|---|---|---|---|---|
+| Higher load, 1 machine | true | 60.3 | 54.4 | 39.9 | −27% | 1/1 |
+| | σ = 0.5 | | 55.1 | 42.9 | −22% | 5/5 |
+| | σ = 1.0 | | 56.0 | 46.0 | −18% | 5/5 |
+| | predictor | | 56.5 | 47.9 | −15% | 1/1 |
+| Lighter load, 1 machine | true | 22.6 | 22.2 | 19.1 | −14% | 1/1 |
+| | σ = 1.0 | | 22.5 | 20.2 | −10% | 5/5 |
+| | predictor | | 23.2 | 22.5 | −3% | 1/1 |
+| Compressed 10×, 1 machine | true | 92.3 | 69.6 | 48.5 | −30% | 1/1 |
+| | σ = 0.5 | | 70.4 | 54.0 | −23% | 5/5 |
+| | σ = 1.0 | | 71.7 | 59.2 | −18% | 5/5 |
+| | predictor | | 71.4 | 55.8 | −22% | 1/1 |
+| Compressed 10×, 2 machines | true | 40.0 | 37.0 | 30.7 | −17% | 1/1 |
+| | σ = 1.0 | | 36.6 | 34.3 | −6% | 4/5 |
+| | predictor | | 32.8 | 34.2 | +4% | 0/1 |
+| Higher load, 2 machines | true | 25.4 | 24.1 | 23.6 | −2% | 1/1 |
+| | σ = 1.0 | | 24.2 | 24.2 | 0% | 3/5 |
+| | predictor | | 24.3 | 24.8 | +2% | 0/1 |
+| Lighter load, 2 machines | any | 15.0 | 15.0 | 15.0 | 0% | no queueing |
+
+The full table is in `results/robust_summary.csv`, and per-run results are in `results/robust_runs.csv`.
+
+### 1. Under congestion, re-planning makes the MILP robust to prediction error
+On 1 machine, the online MILP's gain over SJF shrinks as the noise grows, from 14–30% with true lengths
+to 10–18% at σ = 1.0. It still won all 45 noisy trials. SJF commits to an order based on the estimates
+and never revisits it. The MILP's mistakes last only until the truth is revealed: a job that finishes
+early or runs over triggers an immediate re-plan.
+
+### 2. Re-planning at completions also removes the slot-rounding loss
+With true lengths, this controller beats the team's arrival-only rolling horizon by 4–16%. For example,
+on the higher-load window with 1 machine it gets 39.9 vs 47.3 minutes.
+
+The arrival-only version rounds every job up to whole slots, and on a busy machine those rounding gaps
+add up along the queue. Re-solving from the actual current time at each completion resets the grid.
+
+On two instances (lighter load, 1 machine; compressed, 2 machines), the online MILP is even slightly
+*faster* than the "offline" MILP: 19.1 vs 19.6 and 30.7 vs 31.1 minutes. This is not a contradiction.
+The offline MILP is a bound only on the 1-minute grid; executed in continuous time, it keeps its
+rounding gaps.
+
+### 3. Under mild congestion, predictor quality decides
+On 2 machines, the gains are small, and with the real predictor SJF wins by 2–4%. The online MILP never did worse than FIFO
+in any run.
+
+### 4. The real predictor is worse than its average error suggests
+Its log-error sd (0.93–0.95) is close to the σ = 1.0 noise. Yet the MILP with the real predictor often
+does worse than with that synthetic noise: 47.9 vs 46.0 on the higher-load window and 22.5 vs 20.2 on the
+lighter one, both on 1 machine. Two features explain this:
+
+- **Ties.** It outputs only 14–22 distinct values for 76–81 jobs, so many jobs look identical.
+- **Concentrated, biased errors.** About 60% of jobs match a past group, and their estimates are good
+  (log-error sd 0.24–0.29). The other ~40% fall back to a per-role median, and those estimates are poor.
+  On the higher-load window they overestimate by a factor of about 6 on average (mean log error 1.79).
+
+### 5. Uniform hedging does not help
+We tested shrinkage as a simple robustness knob: each estimate is pulled halfway toward the geometric
+mean (`--shrink 0.5`). It made the MILP worse in 20 of 24 runs, by up to 23%, and helped by at most 4%.
+With the real predictor on the higher-load window, it erased the whole gain over SJF (56.5 vs 56.5).
+
+The estimates are noisy but informative, and blurring all of them throws that information away.
+Finding 4 suggests targeting the hedging instead: trust estimates that have a group match, and treat
+the fallback ones as uncertain. One option is a robust or chance-constrained formulation on only those
+jobs. This is future work. Details are in `results/robust_shrink.csv`.
+
+### 6. Solve times
+Across all 21,244 re-solves, the median solve took 0.018 s and 97% were proven optimal; the rest stopped at
+the 10 s limit with a feasible plan. Six solves overran the limit, the longest by 907 s. All six were in
+the noisiest stress runs. A deployed scheduler needs a wall-clock fallback for this, such as keeping the
+previous plan.
+
+## Caveats
+
+- **Small and unrepresentative sample.** These are small instances (≤ 81 jobs, ≤ 2 machines), one
+  2-hour window per scenario. The compressed scenario is synthetic. Treat the percentages as indicative.
+- **Idealized noise.** The synthetic noise is unbiased and independent across jobs. Real errors are
+  correlated and biased (finding 4).
+- **Assumed rules.** The overrun rule (remaining = 0.5 × elapsed) and the 1-minute slots were fixed in
+  advance, not tuned.

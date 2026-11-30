@@ -65,6 +65,27 @@ end
 
 online(tasks, fleet) = rolling_horizon(tasks, fleet, 300, ENV_; mip_gap = 0, threads = 1)
 
+predicted(tasks, fleet, est) = online_predicted(tasks, fleet, 300, est, ENV_; mip_gap = 0, threads = 1)[1]
+
+"""Independent continuous-time check: arrival, true duration, eligibility and all capacities."""
+function check_continuous(sched, tasks, fleet)
+    t = tasks[indexin(sched.task_id, tasks.task_id), :]
+    @test sort(sched.task_id) == sort(tasks.task_id)
+    @test all(sched.start .>= t.arrival .- 1e-6)
+    @test all(abs.(sched.finish .- sched.start .- t.duration) .< 1e-6)
+    for (i, m) in enumerate(sched.machine)
+        f = fleet[findfirst(==(m), fleet.machine), :]
+        @test t.gpu_type_spec[i] in ("", f.gpu_type)
+    end
+    for f in eachrow(fleet), (k, c) in zip([:gpu, :cpu, :mem], [:cap_gpu, :cap_cpu, :cap_mem])
+        on = findall(==(f.machine), sched.machine)
+        for i in on     # usage is piecewise constant and only rises at starts
+            load = sum(t[j, k] for j in on if sched.start[j] <= sched.start[i] + 1e-9 < sched.finish[j]; init = 0.0)
+            @test load <= f[c] + 1e-6
+        end
+    end
+end
+
 @testset "GPUScheduling" begin
     @testset "LP reproduces the notebook's HiGHS bounds" begin
         if isfile(joinpath(PROCESSED, "pilot_pool.csv"))
@@ -134,5 +155,41 @@ online(tasks, fleet) = rolling_horizon(tasks, fleet, 300, ENV_; mip_gap = 0, thr
                 @test (sa[pos[id]], ma[pos[id]]) == (sb[i], mb[i])
             end
         end
+    end
+
+    @testset "online MILP with predicted durations is feasible for any estimates" begin
+        rng = StableRNG(21)
+        for trial in 0:19
+            tasks, fleet = random_instance(rng, trial)
+            for est in (tasks.duration, tasks.duration .* exp.(randn(rng, nrow(tasks))),
+                        fill(600.0, nrow(tasks)))
+                check_continuous(predicted(tasks, fleet, est), tasks, fleet)
+            end
+        end
+    end
+
+    @testset "online MILP with predicted durations never uses future arrivals" begin
+        rng = StableRNG(22)
+        for trial in 0:14
+            tasks, fleet = random_instance(rng, trial)
+            tasks.arrival = sort(float.(shuffle(rng, collect(0:60:1799))[1:nrow(tasks)]))
+            est = tasks.duration .* exp.(0.5 .* randn(rng, nrow(tasks)))
+            cutoff = tasks.arrival[nrow(tasks) ÷ 2 + 1]
+            keep = tasks.arrival .< cutoff
+            a = predicted(tasks, fleet, est)
+            b = predicted(tasks[keep, :], fleet, est[keep])
+            for r in eachrow(b)
+                r.start < cutoff || continue                       # decided before the cutoff
+                ra = a[findfirst(==(r.task_id), a.task_id), :]
+                @test (ra.start, ra.machine) == (r.start, r.machine)
+            end
+        end
+    end
+
+    @testset "shrinkage pulls estimates to their geometric mean" begin
+        est = [60.0, 240.0, 960.0]
+        @test shrink_estimates(est, 0.0) == est
+        @test all(shrink_estimates(est, 1.0) .≈ 240.0)
+        @test shrink_estimates(est, 0.5) ≈ [120.0, 240.0, 480.0]
     end
 end
