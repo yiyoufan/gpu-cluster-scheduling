@@ -51,6 +51,27 @@ python scripts/summarize_rolling.py          # -> results/rolling_summary.csv, f
 The offline MILP knows every future arrival, so it bounds what any scheduler could achieve on the
 instance; the rolling-horizon version measures how much of that is achievable without foresight.
 
+## Robustness to prediction error (online MILP with estimated job lengths)
+
+The rolling horizon above still plans with true job lengths. `src/online.jl` plans only with
+estimates and repairs the plan when reality differs: it re-solves at every arrival, at every
+completion, and whenever a running task outlives its estimate. Tasks always run for their true length.
+
+```bash
+python scripts/make_estimates.py             # estimates: true, real predictor, log-normal noise (sd 0.25/0.5/1, 5 draws)
+julia --project=. scripts/solve_robust.jl    # -> results/robust_solves.csv (resumable)
+julia --project=. scripts/solve_robust.jl --machines 1 --estimates predictor ln1_r0 ln1_r1 ln1_r2 ln1_r3 ln1_r4 --shrink 0.5
+julia --project=. scripts/solve_robust.jl --machines 1 --estimates predictor --pad 0.5 1 --pad-target fallback   # safety margin
+python scripts/summarize_robust.py           # -> results/robust_runs.csv, robust_summary.csv, robust_shrink.csv, robust_pad.csv, figures/robustness.png
+```
+
+| File | What it is |
+| --- | --- |
+| `src/online.jl` | Event-driven online MILP with predicted durations; optional shrinkage of estimates |
+| `scripts/make_estimates.py` | What the scheduler may see: true lengths, the notebook's predictor, or noisy lengths |
+| `scripts/summarize_robust.py` | Re-validates every schedule; compares against SJF given the *same* estimates |
+| `report/robustness.md` | Results and how to read them |
+
 ## Folder layout
 
 | Folder | What goes there | In git? |
@@ -76,3 +97,7 @@ instance; the rolling-horizon version measures how much of that is achievable wi
 ## AI use
 
 Per the course GenAI policy, note here and in the report appendix how AI tools were used (e.g., brainstorming, repo setup).
+
+- Robustness study (`src/online.jl`, `scripts/make_estimates.py`, `scripts/solve_robust.jl`,
+  `scripts/summarize_robust.py`, `report/robustness.md`): implemented and written up with Claude Code
+  (Anthropic), directed and reviewed by Joey Luo.
