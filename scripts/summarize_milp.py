@@ -17,7 +17,7 @@ import pandas as pd  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / 'results' / 'milp_runs.csv'
 # Reference categorical palette, fixed order (slot 1..4); identity also carried by marker + legend.
-SERIES = [('cont_MILP_timetable_s', 'MILP (offline, timetable)', '#2a78d6', 'o'),
+SERIES = [('cont_MILP_leftshift_s', 'Offline MILP', '#2a78d6', 'o'),
           ('cont_SJF_oracle_s', 'SJF-Oracle', '#eb6834', 's'),
           ('cont_SJF_pred_s', 'SJF-predicted', '#1baf7a', '^'),
           ('cont_FIFO_s', 'FIFO-backfill', '#eda100', 'D')]
@@ -40,7 +40,7 @@ def style(ax):
 
 def best_slot_rows(runs):
     """For each scenario x machines, the finest slot with a MILP solution."""
-    ok = runs.loc[runs.cont_MILP_timetable_s.notna()]
+    ok = runs.loc[runs.cont_MILP_leftshift_s.notna()]
     return ok.sort_values('slot_min').groupby(['scenario', 'machines'], as_index=False).first()
 
 
@@ -49,8 +49,9 @@ def summary_table(best):
               'milp_vars']].copy()
     for col, label, *_ in SERIES:
         t[label + ' (min)'] = best[col] / 60
-    t['MILP vs FIFO (%)'] = 100 * (1 - best.cont_MILP_timetable_s / best.cont_FIFO_s)
-    t['MILP vs SJF-Oracle (%)'] = 100 * (1 - best.cont_MILP_timetable_s / best.cont_SJF_oracle_s)
+    t['Offline MILP as timetable (min)'] = best.cont_MILP_timetable_s / 60
+    t['MILP vs FIFO (%)'] = 100 * (1 - best.cont_MILP_leftshift_s / best.cont_FIFO_s)
+    t['MILP vs SJF-Oracle (%)'] = 100 * (1 - best.cont_MILP_leftshift_s / best.cont_SJF_oracle_s)
     t['SJF-Oracle vs FIFO (%)'] = 100 * (1 - best.cont_SJF_oracle_s / best.cont_FIFO_s)
     return t.sort_values(['scenario', 'machines'])
 
@@ -74,8 +75,9 @@ def capacity_figure(best, path):
     handles, labels = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, labels, loc='upper center', ncol=4, frameon=False, fontsize=8,
                bbox_to_anchor=(.5, 1.02))
-    fig.text(.5, -.02, 'Continuous time, true durations. MILP = finest-slot optimized schedule run as a '
-             'timetable; it knows future arrivals (offline bound on what scheduling can achieve).',
+    fig.text(.5, -.02, 'Continuous time, true durations. Offline MILP = finest-slot optimized schedule on its planned '
+             'machines and in its planned order,\neach task started as soon as it fits; it knows future arrivals '
+             '(a reference for what scheduling can achieve).',
              ha='center', fontsize=7, color=MUTED)
     fig.tight_layout(rect=(0, 0, 1, .93))
     fig.savefig(path, bbox_inches='tight', facecolor=SURFACE)
@@ -83,7 +85,7 @@ def capacity_figure(best, path):
 
 
 def slot_figure(runs, path, scenario='trace_higher_load', machines=(1, 2)):
-    d = runs.loc[runs.scenario.eq(scenario) & runs.machines.isin(machines) & runs.cont_MILP_timetable_s.notna()]
+    d = runs.loc[runs.scenario.eq(scenario) & runs.machines.isin(machines) & runs.cont_MILP_leftshift_s.notna()]
     if d.empty:
         return
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.4, 3.4), dpi=200)
@@ -95,7 +97,7 @@ def slot_figure(runs, path, scenario='trace_higher_load', machines=(1, 2)):
         if dm.empty:
             continue
         lab = f'{m} machine{"s" if m > 1 else ""} ({2 * m} GPUs)'
-        ax1.plot(dm.slot_min, dm.cont_MILP_timetable_s / 60, color=colors[m], marker=markers[m],
+        ax1.plot(dm.slot_min, dm.cont_MILP_leftshift_s / 60, color=colors[m], marker=markers[m],
                  linewidth=2, markersize=5, label=f'MILP, {lab}', markeredgecolor=SURFACE)
         ax1.axhline(dm.cont_SJF_oracle_s.iloc[0] / 60, color=colors[m], linestyle=':', linewidth=1.5,
                     label=f'SJF-Oracle, {lab}')

@@ -5,8 +5,9 @@ q_j = max(1, ceil(p_j/D)). These helpers rebuild that grid on the Python side, r
 heuristics on it, and turn an optimized grid schedule back into a continuous-time schedule.
 """
 import numpy as np
+import pandas as pd
 
-from src.simulator import POLICY_COLUMNS, simulate, validate_schedule
+from src.simulator import CAPACITIES, EPS, POLICY_COLUMNS, RESOURCES, simulate, validate_schedule
 
 
 def grid_frame(frame, slot_seconds):
@@ -40,6 +41,49 @@ def execute_timetable(frame, fleet, grid_schedule):
     true = frame.set_index('task_id').duration
     sched = grid_schedule[['task_id', 'machine', 'start']].copy()
     sched['finish'] = sched.start + true.reindex(sched.task_id).to_numpy()
+    validate_schedule(sched, frame, fleet)
+    return sched
+
+
+def execute_left_shift(frame, fleet, grid_schedule):
+    """Run an optimized grid schedule with TRUE durations, each task as early as it can go.
+
+    Every task keeps its planned machine and the planned start order on that machine (no task
+    overtakes one planned before it), but starts as soon as it has arrived, the task planned just
+    before it on that machine has started, and its request fits. The timetable's rounding gaps
+    disappear while the idle time the MILP keeps free on purpose is kept: a task never jumps
+    ahead of a larger one the plan made it wait for.
+
+    No task starts later than in the timetable. By induction over each machine's order: earlier
+    tasks start no later and run no longer than planned, so whatever of them is still running at
+    a task's planned start is also running there in the plan, where the task fitted. Its
+    candidate start times are its release (arrival, or the previous start) and the completions
+    after it; since everything before it has started, usage only falls from then on, so fitting
+    at the start means fitting throughout.
+    """
+    plan = grid_schedule[['task_id', 'machine', 'start']].merge(
+        frame[['task_id', 'arrival', 'duration', *RESOURCES]], on='task_id', validate='one_to_one')
+    capacity = fleet.set_index('machine')[CAPACITIES]
+    rows = []
+    for machine, tasks in plan.groupby('machine', sort=False):
+        cap = capacity.loc[machine].to_numpy(float)
+        starts, finishes, requests = [], [], []
+        previous = 0.0
+        for task in tasks.sort_values(['start', 'arrival', 'task_id']).itertuples():
+            request = np.array([getattr(task, r) for r in RESOURCES], float)
+            release = max(task.arrival, previous)
+            for t in sorted({release, *(f for f in finishes if f > release)}):
+                busy = [i for i in range(len(starts)) if starts[i] <= t < finishes[i]]
+                if (sum((requests[i] for i in busy), np.zeros(len(RESOURCES))) + request <= cap + EPS).all():
+                    break
+            else:
+                raise AssertionError(f'{task.task_id} never fits on {machine}.')
+            assert t <= task.start + 1e-6, f'{task.task_id} would start later than planned.'
+            starts.append(t), finishes.append(t + task.duration), requests.append(request)
+            previous = t
+            rows.append({'task_id': task.task_id, 'machine': machine, 'start': t,
+                         'finish': t + task.duration})
+    sched = pd.DataFrame(rows)
     validate_schedule(sched, frame, fleet)
     return sched
 

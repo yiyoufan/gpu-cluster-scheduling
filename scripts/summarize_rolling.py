@@ -60,8 +60,10 @@ def figure(table, path):
         ax.scatter(rel[col], y, s=64, color=color, marker=marker, label=label, zorder=3,
                    edgecolor=SURFACE, linewidth=1.2)
     for yi, (_, r) in zip(y, d.iterrows()):
-        ax.text(hi.max() + 6, yi, f"online keeps {r['Share of offline gain kept online (%)']:.0f}%\n"
-                f"of the offline gain", va='center', fontsize=7.5, color=MUTED, linespacing=1.2)
+        share = r['Share of offline gain kept online (%)']
+        note = (f"online keeps {share:.0f}%\nof the offline gain" if share >= 0 else
+                "online is slower\nthan SJF-Oracle")
+        ax.text(hi.max() + 6, yi, note, va='center', fontsize=7.5, color=MUTED, linespacing=1.2)
     ax.set_yticks(y)
     ax.set_yticklabels([f"{TITLES[r.scenario]}, {r.gpus:g} GPUs" for r in d.itertuples()], fontsize=8, color=INK)
     ax.set_ylim(-.6, len(d) - .4)

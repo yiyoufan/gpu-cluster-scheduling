@@ -46,7 +46,7 @@ python scripts/summarize_rolling.py          # -> results/rolling_summary.csv, f
 | `src/rolling.jl` | Online version: re-solves the MILP at each arrival using only tasks submitted so far |
 | `src/instance.jl` | Slot rounding, feasible list schedules (incumbent and warm start), grid feasibility check |
 | `src/simulator.py` | The notebook's event simulator (FIFO / SJF baselines) and independent schedule validator |
-| `src/evaluate.py` | Runs an optimized slot schedule in continuous time as a timetable (planned start, true duration) |
+| `src/evaluate.py` | Runs an optimized slot schedule in continuous time with true durations: planned machine and order, each task as early as it fits (never later than the planned start) |
 
 The offline MILP knows every future arrival, so it bounds what any scheduler could achieve on the
 instance; the rolling-horizon version measures how much of that is achievable without foresight.
